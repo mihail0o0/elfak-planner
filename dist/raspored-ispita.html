@@ -2221,6 +2221,7 @@ function refresh() {
   renderFriendsUi();
   if (typeof renderChatBadges === 'function') renderChatBadges();
   if (route === 'podesavanja' && W.mode === 'settings' && !W.dirtyRender) renderSettingsNav();
+  if (route === 'admin' && S.isAdmin) renderManage();
 }
 
 document.querySelector('.toolbar .seg').addEventListener('click', e => {
