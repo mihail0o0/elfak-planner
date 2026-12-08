@@ -252,6 +252,13 @@ tbody tr:not(.dayrow):hover td { background: var(--tile); }
 .day-panel .dh { padding: 14px 14px 12px; position: sticky; top: -8px; background: var(--surface); z-index: 1; border-radius: var(--rad-lg) var(--rad-lg) 0 0; }
 .day-panel h2 { font-size: 22px; margin: 0; line-height: 1.15; }
 .day-panel .dsub { color: var(--ink-3); font-size: 14px; margin-top: 3px; }
+.dfilt { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 4px; align-items: center; }
+.dfilt select { appearance: none; -webkit-appearance: none; border: 1px solid transparent; background: var(--tile) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 9px center; color: var(--ink-2); border-radius: var(--rad-sm); min-height: 30px; padding: 4px 24px 4px 10px; font-size: 13px; font-weight: 500; cursor: pointer; max-width: 100%; }
+.dfilt select:hover { background-color: var(--tile-hover); }
+.dfilt select.on { color: var(--ink); border-color: var(--line-strong); background-color: var(--surface); }
+.dfilt select:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.dfilt .linkbtn { font-size: 13px; margin-left: auto; }
+.dfcount { padding: 2px 14px 0; font-size: 12.5px; color: var(--ink-3); }
 .tslot { padding: 14px 14px 8px; font-size: 13px; color: var(--ink-3); display: flex; gap: 10px; align-items: center; }
 .tslot b { color: var(--ink); font-family: var(--f-head); font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .tslot::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -1828,7 +1835,7 @@ function buildCatalog(d) {
   const m = new Map();
   if (!d || !d.nivo || !d.akred || !d.godina) return m;
   for (const e of S.exams) {
-    if (!inProfile(e, d)) continue;
+    if (!inProfile(e, d) && !(d.remaining && d.remaining[e.sifra])) continue;
     let s = m.get(e.sifra);
     if (!s) { s = { sifra: e.sifra, predmet: e.predmet, sem: e.sem, modul: e.modul, tip: subjType(e.sifra), inst: [] }; m.set(e.sifra, s); }
     if (!s.inst.some(i => i.rokId === e.rokId)) s.inst.push(e);
@@ -1862,7 +1869,7 @@ function derive() {
     if (!s.plan) continue;
     for (const o of byDate[s.plan.datum]) {
       if (o === s) continue;
-      const lvl = o.plan.vreme === s.plan.vreme ? 'major' : 'minor';
+      const lvl = o.plan.vreme && o.plan.vreme === s.plan.vreme ? 'major' : 'minor';
       s.confWith.push({ s: o, lvl });
       if (lvl === 'major') s.conf = 'major'; else if (!s.conf) s.conf = 'minor';
     }
@@ -1985,6 +1992,11 @@ document.addEventListener('click', e => { if (!$('#viewMenu').hidden && !e.targe
 $('#viewMenu').addEventListener('click', e => {
   const r = e.target.closest('[data-rok]'); if (r) { const v = r.dataset.rok; S.f.rok.has(v) ? S.f.rok.delete(v) : S.f.rok.add(v); refresh(); return; }
   if (e.target.closest('[data-clear-rok]')) { S.f.rok.clear(); refresh(); }
+});
+$('#dayPanel').addEventListener('change', e => {
+  const k = e.target.dataset && e.target.dataset.df; if (!k) return;
+  S.df = { ...dayF(), [k]: e.target.value }; renderDay();
+  const again = $(`#dayPanel [data-df="${k}"]`); if (again) again.focus();
 });
 $('#viewMenu').addEventListener('change', e => {
   if (e.target.id === 'scopeSw') { S.scope = e.target.checked ? 'svi' : 'moji'; saveUi(); refresh(); }
@@ -2131,7 +2143,7 @@ function removeFromList(sifra) {
   toast(`${rem.n} je uklonjen sa liste.`, { label: 'Poništi', fn: () => { p.remaining[sifra] = rem; if (pl) p.plan[sifra] = pl; Me.save(); derive(); refresh(); } });
 }
 function addToList(sifra) {
-  const p = prof(), c = CAT.get(sifra); if (!p || !c) return;
+  const p = prof(), c = CAT.get(sifra) || S.exams.find(e => e.sifra === sifra); if (!p || !c) return;
   p.remaining = { ...p.remaining, [sifra]: { n: c.predmet, s: c.sem } };
   if (p.passed && p.passed[sifra]) { p.passed = { ...p.passed }; delete p.passed[sifra]; }
   Me.save(); derive(); refresh(); toast(`${c.predmet} je dodat na listu.`);
@@ -2408,6 +2420,56 @@ function fitDrawer(open) {
   const hidden = [...targets].some(el => el.getBoundingClientRect().right > edge);
   main.classList.toggle('shifted', hidden);
 }
+// ---- filteri u panelu dana (podrazumevano: kao na profilu) ----
+const DF_PRIKAZ = { lista: 'Moja lista', program: 'Svi nepoloženi', polozeni: 'Položeni', sve: 'Svi ispiti' };
+function dayFilterDefaults() {
+  const p = prof();
+  if (!p) return { prikaz: 'sve', nivo: '', akred: '', modul: '', godina: '' };
+  return { prikaz: 'lista', nivo: p.nivo || '', akred: p.akred ? String(p.akred) : '', modul: p.modul || '', godina: p.godina ? 'do' + p.godina : '' };
+}
+const dayF = () => S.df || dayFilterDefaults();
+const sameDF = (a, b) => Object.keys(a).every(k => a[k] === b[k]);
+function isPassed(sifra) { const p = prof(); return !!(p && p.passed && p.passed[sifra]); }
+function dayFilterMatch(e, f) {
+  if (f.nivo && e.nivo !== f.nivo) return false;
+  if (f.akred && String(e.akred) !== f.akred) return false;
+  if (f.modul && e.modul !== 'SVI' && e.modul !== f.modul) return false;
+  if (f.godina) {
+    const g = Math.ceil(e.sem / 2), lim = f.godina.startsWith('do') ? +f.godina.slice(2) : 0;
+    if (lim ? g > lim : g !== +f.godina) return false;
+  }
+  if (f.prikaz === 'lista') return MYMAP.has(e.sifra);
+  if (f.prikaz === 'polozeni') return isPassed(e.sifra);
+  if (f.prikaz === 'program') return !isPassed(e.sifra);
+  return true;
+}
+function dayFilterBar(dayAll, f) {
+  const p = prof(), uniqS = a => [...new Set(a.filter(Boolean).map(String))].sort((x, y) => x.localeCompare(y, 'sr', { numeric: true }));
+  const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
+  const sel = (key, label, allLabel, values, fmt = v => v) => {
+    const vals = uniqS(values.concat(f[key] ? [f[key]] : []));
+    return `<select data-df="${key}" class="${f[key] ? 'on' : ''}" aria-label="${label}">${opt('', `${label}: ${allLabel}`, f[key])}${vals.map(v => opt(v, `${label}: ${fmt(v)}`, f[key])).join('')}</select>`;
+  };
+  const prik = Object.entries(DF_PRIKAZ).filter(([k]) => p || k === 'sve')
+    .map(([k, l]) => opt(k, l, f.prikaz)).join('');
+  const maxG = Math.max(4, ...dayAll.map(e => Math.ceil(e.sem / 2)));
+  let god = opt('', 'Godina: sve', f.godina);
+  if (p && p.godina) god += opt('do' + p.godina, `Godina: do ${p.godina}.`, f.godina);
+  for (let g = 1; g <= maxG; g++) god += opt(String(g), `Godina: ${g}.`, f.godina);
+  const def = dayFilterDefaults();
+  return `<div class="dfilt" role="group" aria-label="Filteri ispita ovog dana">
+    <select data-df="prikaz" class="${f.prikaz !== 'sve' ? 'on' : ''}" aria-label="Prikaz">${prik}</select>
+    ${sel('nivo', 'Nivo', 'svi', dayAll.map(e => e.nivo))}
+    ${sel('akred', 'Akred.', 'sve', dayAll.map(e => e.akred))}
+    ${sel('modul', 'Smer', 'svi', dayAll.map(e => e.modul).filter(m => m !== 'SVI'))}
+    <select data-df="godina" class="${f.godina ? 'on' : ''}" aria-label="Godina">${god}</select>
+    ${!sameDF(f, def) ? `<button type="button" class="linkbtn" data-df-reset>${p ? 'Kao na profilu' : 'Poništi'}</button>` : ''}
+  </div>`;
+}
+function plainExamRow(e, act) {
+  return `<div class="xrow"><div class="xi"><div class="xn">${esc(e.predmet)}</div><div class="xm"><span class="tag">${esc(e.nivo)}</span><span class="tag">${e.sem}. sem.</span><span class="tag">${esc(e.modul)}</span><span class="tag code">${esc(e.sifra)}</span><span class="tag">ak. ${e.akred}</span>${rokTag(e.rokId)}</div></div>${act || ''}</div>`;
+}
+
 function renderDay() {
   const p = $('#dayPanel');
   const open = drawerOpen();
@@ -2430,8 +2492,13 @@ function renderDay() {
   }
   const k = S.selDay;
   const pl = MY.filter(s => s.plan && s.plan.datum === k).sort((a, b) => (a.plan.vreme || '').localeCompare(b.plan.vreme || '') || cmpSubj(a, b));
-  const list = FILTERED.filter(e => e.datum === k && !(MYMAP.get(e.sifra) && MYMAP.get(e.sifra).plan && MYMAP.get(e.sifra).plan.rokId === e.rokId));
-  let h = `<div class="dh">${DCLOSE}<h2>${cap(fmtDay(k))}</h2><div class="dsub">${pl.length ? `${pl.length} zakazano · ` : ''}${ispita(list.length)} ${S.scope === 'moji' && prof() ? 'sa tvoje liste' : 'u rasporedu'}</div></div>`;
+  const f = dayF();
+  const dayAll = S.exams.filter(e => e.datum === k && (!S.f.rok.size || S.f.rok.has(e.rokId)) && matchesQ(e));
+  const plannedHere = e => { const s = MYMAP.get(e.sifra); return s && s.plan && s.plan.rokId === e.rokId; };
+  const list = dayAll.filter(e => !plannedHere(e) && dayFilterMatch(e, f));
+  const nSubj = new Set(list.map(e => e.sifra)).size, nAll = new Set(dayAll.filter(e => !plannedHere(e)).map(e => e.sifra)).size;
+  let h = `<div class="dh">${DCLOSE}<h2>${cap(fmtDay(k))}</h2><div class="dsub">${pl.length ? `${pl.length} zakazano · ` : ''}${ispita(nAll)} u rasporedu</div></div>`;
+  if (dayAll.length) h += dayFilterBar(dayAll, f) + `<div class="dfcount">${nSubj === nAll ? 'Prikazani su svi ispiti ovog dana' : `Prikazano ${nSubj} od ${nAll}`}</div>`;
   if (pl.length) {
     h += `<div class="dsec"><h4>Moj plan</h4>`;
     for (const s of pl) h += `<div class="xrow mine ${s.conf || ''}"><div class="xi"><div class="xn">${esc(s.predmet)}</div><div class="xm">${s.plan.vreme ? `<span class="tag mono">${s.plan.vreme}</span>` : ''}<span class="tag">${s.sem}. sem.</span>${rokTag(s.plan.rokId)}</div>${s.conf ? `<div class="note ${s.conf}">${esc(conflictText(s.confWith))}</div>` : ''}</div><button class="btn sm" data-pick="${esc(s.sifra)}">Promeni</button></div>`;
@@ -2446,7 +2513,8 @@ function renderDay() {
         if (seen.has(e.sifra)) continue; seen.add(e.sifra);
         const s = MYMAP.get(e.sifra);
         if (s) h += schedRow(s, CAT.get(e.sifra) ? (CAT.get(e.sifra).inst.find(i => i.rokId === e.rokId) || e) : e);
-        else h += `<div class="xrow"><div class="xi"><div class="xn">${esc(e.predmet)}</div><div class="xm"><span class="tag">${esc(e.nivo)}</span><span class="tag">${e.sem}. sem.</span><span class="tag">${esc(e.modul)}</span><span class="tag code">${esc(e.sifra)}</span><span class="tag">ak. ${e.akred}</span>${rokTag(e.rokId)}</div></div></div>`;
+        else if (isPassed(e.sifra)) { const ps = prof().passed[e.sifra]; h += plainExamRow(e, `<span class="pill ok">Položen${ps.ocena ? ' · ' + ps.ocena : ''}</span>`); }
+        else h += plainExamRow(e, prof() ? `<button class="btn sm" data-dadd="${esc(e.id)}" title="Dodaj predmet na svoju listu i zakaži ovaj termin">Dodaj i zakaži</button>` : '');
       }
       h += '</div>';
     }
@@ -2462,7 +2530,8 @@ function renderDay() {
     }
     h += '</div>';
   }
-  if (!list.length && !pl.length && !fx.length) h += `<div class="empty">Nema ispita ovog dana.</div>`;
+  if (!list.length && !pl.length && !fx.length) h += `<div class="empty">${dayAll.length ? `Nijedan ispit ovog dana ne odgovara filterima.<div><button class="btn sm" data-df-all>Prikaži sve ispite</button></div>` : 'Nema ispita ovog dana.'}</div>`;
+  else if (!list.length && dayAll.length && nAll) h += `<div class="empty" style="padding:14px">Nijedan drugi ispit ne odgovara filterima. <button class="linkbtn" data-df-all>Prikaži sve</button></div>`;
   p.innerHTML = h;
 }
 
@@ -2536,6 +2605,10 @@ document.addEventListener('click', e => {
   const d = t.closest('[data-day]'); if (d) { if (S.selDay === d.dataset.day && !S.pick && S.view === 'mesec') { closeDrawer(); return; } selectDay(d.dataset.day); return; }
   const fj = t.closest('[data-fjoin2]'); if (fj) { const ex = examById(fj.dataset.fjoin2); if (ex) schedule(fj.dataset.fsifra, ex); return; }
   const fo = t.closest('[data-fopen-main]'); if (fo) { openFriends(fo.dataset.fopenMain); return; }
+  const da = t.closest('[data-dadd]');
+  if (da) { const ex = examById(da.dataset.dadd); if (ex) { if (!MYMAP.has(ex.sifra)) addToList(ex.sifra); if (MYMAP.has(ex.sifra)) schedule(ex.sifra, ex); } return; }
+  if (t.closest('[data-df-reset]')) { S.df = null; renderDay(); return; }
+  if (t.closest('[data-df-all]')) { S.df = { prikaz: prof() ? 'program' : 'sve', nivo: '', akred: '', modul: '', godina: '' }; renderDay(); return; }
   const sc = t.closest('[data-sched]');
   if (sc) { const ex = examById(sc.dataset.sched); if (ex && MYMAP.has(ex.sifra)) schedule(ex.sifra, ex); return; }
   const pk = t.closest('[data-pick]'); if (pk && !t.closest('#filters')) { startPick(pk.dataset.pick); return; }
