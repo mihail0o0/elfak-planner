@@ -1134,12 +1134,12 @@ function monthFromWord(w) {
 const pad = n => String(n).padStart(2, '0');
 
 // "OAS 2026 1 SVI 4OEZ1O01 Matematika 1 subota, 5. decembar 2026. 9:00:00"
-const RE_WORD = /^(\S+)\s+(\d{4})\s+(\d{1,2})\s+(\S+)\s+(\S+)\s+(.+?)\s+(?:\S+,\s*)?(\d{1,2})\.\s*([^\s\d.]+)\s+(\d{4})\.?\s+(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*h?$/;
+const RE_WORD = /^(\S+)\s+(\d{4})\s+(\d{1,2})\s+(\S+)\s+(\S+)\s+(.+?)\s+(?:\S+,\s*)?(\d{1,2})\.\s*([^\s\d.]+)\s+(\d{4})\.?(?:\s+(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*h?)?$/;
 // "... 05.12.2026. 9:00"
-const RE_NUM = /^(\S+)\s+(\d{4})\s+(\d{1,2})\s+(\S+)\s+(\S+)\s+(.+?)\s+(?:\S+,\s*)?(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?\s+(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*h?$/;
+const RE_NUM = /^(\S+)\s+(\d{4})\s+(\d{1,2})\s+(\S+)\s+(\S+)\s+(.+?)\s+(?:\S+,\s*)?(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?(?:\s+(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*h?)?$/;
 
 // Jedan red teksta -> red ispita (kompaktni niz) ili null
-// Red: [nivo, akreditacija, semestar, modul, sifra, predmet, 'YYYY-MM-DD', 'HH:MM']
+// Red: [nivo, akreditacija, semestar, modul, sifra, predmet, 'YYYY-MM-DD', 'HH:MM' ili '' kad raspored nema vreme]
 function parseLine(raw) {
   const line = toLatin(raw).replace(/\s+/g, ' ').trim();
   if (!line) return null;
@@ -1150,7 +1150,7 @@ function parseLine(raw) {
   const day = +m[7];
   if (day < 1 || day > 31) return null;
   return [m[1], +m[2], +m[3], m[4], m[5], m[6].trim(),
-    `${m[9]}-${pad(mon)}-${pad(day)}`, `${pad(+m[10])}:${m[11]}`];
+    `${m[9]}-${pad(mon)}-${pad(day)}`, m[10] ? `${pad(+m[10])}:${m[11]}` : ''];
 }
 function isHeader(raw) { return /nivo|predmet|šifra|sifra/i.test(toLatin(raw)) && !/\d{4}\./.test(raw); }
 
@@ -1350,6 +1350,9 @@ const parseIso = s => { const [y, m, d] = s.split('-').map(Number); return new D
 const todayIso = iso(new Date());
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const fmtDay = s => { const d = parseIso(s); return `${DANI_PUNO[d.getDay()]}, ${d.getDate()}. ${MESECI[d.getMonth()]} ${d.getFullYear()}.`; };
+// vreme ispita može da fali (npr. januarski raspored nema kolonu Vreme)
+const TM = v => v || 'bez vremena';
+const atT = v => v ? ` u ${v}` : '';
 const fmtShort = s => { const d = parseIso(s); return `${DANI_KRATKO[d.getDay()]} ${d.getDate()}.${d.getMonth() + 1}.`; };
 const daysBetween = (a, b) => Math.round((parseIso(b) - parseIso(a)) / 86400000);
 const num = (n, one, few, many) => { const a = n % 10, b = n % 100; return `${n} ${a === 1 && b !== 11 ? one : (a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many)}`; };
@@ -1619,14 +1622,14 @@ const starBtn = (sifra, cls = '') => { const on = favSet().has(sifra); return `<
 
 function conflictsFor(inst, exclude) {
   return MY.filter(s => s.plan && s.sifra !== exclude && s.plan.datum === inst.datum)
-    .map(s => ({ s, lvl: s.plan.vreme === inst.vreme ? 'major' : 'minor' }))
+    .map(s => ({ s, lvl: s.plan.vreme && s.plan.vreme === inst.vreme ? 'major' : 'minor' }))
     .sort((a, b) => (a.lvl === 'major' ? -1 : 1) - (b.lvl === 'major' ? -1 : 1));
 }
 function conflictText(list) {
   if (!list.length) return '';
   const mj = list.filter(c => c.lvl === 'major'), mn = list.filter(c => c.lvl === 'minor');
   if (mj.length) return `Isto vreme kao ${mj.map(c => c.s.predmet).join(', ')}`;
-  return `Isti dan kao ${mn.map(c => `${c.s.predmet} (${c.s.plan.vreme})`).join(', ')}`;
+  return `Isti dan kao ${mn.map(c => `${c.s.predmet}${c.s.plan.vreme ? ` (${c.s.plan.vreme})` : ''}`).join(', ')}`;
 }
 
 // ---- filtriranje kalendara ----
@@ -1656,7 +1659,7 @@ S.closed = (() => { try { return JSON.parse(lsGet(LS_GROUPS) || '{"passed":true}
 function rowHtml(s) {
   const st = s.plan ? (s.conf || 'planned') : '';
   const meta = s.plan ? `<span class="mr ${s.conf || ''}">${fmtShort(s.plan.datum)}</span>` : `<span class="mr muted">${s.stale ? 'izaberi ponovo' : s.inst.length ? s.sem + '. sem' : 'bez termina'}</span>`;
-  const tip = s.plan ? `${s.predmet} · ${fmtDay(s.plan.datum)} u ${s.plan.vreme}${s.conf ? ' · ' + conflictText(s.confWith) : ''}` : `${s.predmet} · ${s.sem}. semestar · ${s.inst.length ? termina(s.inst.length) + ' u rokovima' : 'nema termina u objavljenim rokovima'}`;
+  const tip = s.plan ? `${s.predmet} · ${fmtDay(s.plan.datum)}${atT(s.plan.vreme)}${s.conf ? ' · ' + conflictText(s.confWith) : ''}` : `${s.predmet} · ${s.sem}. semestar · ${s.inst.length ? termina(s.inst.length) + ' u rokovima' : 'nema termina u objavljenim rokovima'}`;
   const fw = S.showFriends ? friendsWithSubject(s) : [];
   const menu = S.menuFor === s.sifra ? `<div class="mimenu" role="menu">
       <button role="menuitem" data-pick="${esc(s.sifra)}"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M10 21.75H14C17.7712 21.75 19.6569 21.75 20.8284 20.5784C22 19.4069 22 17.5212 22 13.75V11.75C22 7.97876 22 6.09315 20.8284 4.92157C19.6569 3.75 17.7712 3.75 14 3.75H10C6.22876 3.75 4.34315 3.75 3.17157 4.92157C2 6.09315 2 7.97876 2 11.75V13.75C2 17.5212 2 19.4069 3.17157 20.5784C4.34315 21.75 6.22876 21.75 10 21.75Z"/><path d="M2.03516 8.75H21.965"/><path stroke-linejoin="round" d="M17 12.75H17.0001"/><path stroke-linejoin="round" d="M12 12.75H12.0001"/><path stroke-linejoin="round" d="M7 12.75H7.0001"/><path stroke-linejoin="round" d="M17 16.7734H17.0001"/><path stroke-linejoin="round" d="M12 16.7734H12.0001"/><path stroke-linejoin="round" d="M7 16.7734H7.0001"/><path d="M7 3.78496V2.25"/><path d="M17 3.78496V2.25"/></g></svg> ${s.plan ? 'Promeni termin' : 'Izaberi termin'}</button>
@@ -1829,8 +1832,8 @@ function schedule(sifra, inst, confirmed) {
   Me.save(); S.pick = null; S.selDay = inst.datum; derive(); refresh();
   const undo = { label: 'Poništi', fn: () => { if (prev) p.plan[sifra] = prev; else delete p.plan[sifra]; Me.save(); derive(); refresh(); } };
   if (major.length) toast(`Zakazano uprkos konfliktu: isto vreme kao ${major[0].s.predmet}.`, undo);
-  else if (minor.length) toast(`Zakazano. Istog dana imaš i ${minor[0].s.predmet} u ${minor[0].s.plan.vreme}.`, undo);
-  else toast(`Zakazano: ${s.predmet}, ${fmtShort(inst.datum)} u ${inst.vreme}.`, undo);
+  else if (minor.length) toast(`Zakazano. Istog dana imaš i ${minor[0].s.predmet}${atT(minor[0].s.plan.vreme)}.`, undo);
+  else toast(`Zakazano: ${s.predmet}, ${fmtShort(inst.datum)}${inst.vreme ? atT(inst.vreme) + "." : ""}`, undo);
 }
 function unschedule(sifra) {
   const p = prof(); if (!p || !p.plan[sifra]) return;
@@ -1880,7 +1883,7 @@ function openConfirm(sifra, inst) {
   const isCur = s.plan && s.plan.rokId === inst.rokId;
   pendingConfirm = { sifra, inst };
   const icon = lvl === 'major' ? '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M11.6363 21H12.3637C17.7864 21 20.4978 21 21.5937 19.428C22.6897 17.856 21.4771 15.7061 19.0519 11.4063L18.6883 10.7615C15.7699 5.58716 14.3107 3 12 3C9.68925 3 8.23007 5.58716 5.31171 10.7615L4.94805 11.4063C2.52291 15.7061 1.31034 17.856 2.40626 19.428C3.50217 21 6.21356 21 11.6363 21Z"/><path d="M12 8V13"/><path stroke-linejoin="round" d="M12 16H12.0001"/></g></svg>' : lvl === 'minor' ? '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 7V13"/><path stroke-linejoin="round" d="M12 16H12.0001"/></g></svg>' : '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M18 15.75H16M16 15.75L14 15.75M16 15.75L16 13.75M16 15.75L16 17.75"/><path d="M10 21.75H14C17.7712 21.75 19.6569 21.75 20.8284 20.5784C22 19.4069 22 17.5212 22 13.75V11.75C22 7.97876 22 6.09315 20.8284 4.92157C19.6569 3.75 17.7712 3.75 14 3.75H10C6.22876 3.75 4.34315 3.75 3.17157 4.92157C2 6.09315 2 7.97876 2 11.75V13.75C2 17.5212 2 19.4069 3.17157 20.5784C4.34315 21.75 6.22876 21.75 10 21.75Z"/><path d="M2.03516 8.75H21.965"/><path d="M7 3.78496V2.25"/></g></svg>';
-  const crow = c => `<div class="xrow ${c.lvl}"><div class="xi"><div class="xn">${esc(c.s.predmet)}</div><div class="xm"><span class="pill ${c.lvl}">${c.s.plan.vreme}</span><span class="tag">${c.s.sem}. sem.</span>${rokTag(c.s.plan.rokId)}</div></div><button class="btn sm" data-cfx-unplan="${esc(c.s.sifra)}" title="Ukloni termin ispita ${esc(c.s.predmet)}"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M10 21.75H14C17.7712 21.75 19.6569 21.75 20.8284 20.5784C22 19.4069 22 17.5212 22 13.75V11.75C22 7.97876 22 6.09315 20.8284 4.92157C19.6569 3.75 17.7712 3.75 14 3.75H10C6.22876 3.75 4.34315 3.75 3.17157 4.92157C2 6.09315 2 7.97876 2 11.75V13.75C2 17.5212 2 19.4069 3.17157 20.5784C4.34315 21.75 6.22876 21.75 10 21.75Z"/><path d="M2.03516 8.75H21.965"/><path d="M7 3.78496V2.25"/><path d="M17 3.78496V2.25"/><path d="M10 17.25L12 15.25M12 15.25L14 13.25M12 15.25L14 17.25M12 15.25L10 13.25"/></g></svg> Otkaži termin</button></div>`;
+  const crow = c => `<div class="xrow ${c.lvl}"><div class="xi"><div class="xn">${esc(c.s.predmet)}</div><div class="xm"><span class="pill ${c.lvl}">${TM(c.s.plan.vreme)}</span><span class="tag">${c.s.sem}. sem.</span>${rokTag(c.s.plan.rokId)}</div></div><button class="btn sm" data-cfx-unplan="${esc(c.s.sifra)}" title="Ukloni termin ispita ${esc(c.s.predmet)}"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M10 21.75H14C17.7712 21.75 19.6569 21.75 20.8284 20.5784C22 19.4069 22 17.5212 22 13.75V11.75C22 7.97876 22 6.09315 20.8284 4.92157C19.6569 3.75 17.7712 3.75 14 3.75H10C6.22876 3.75 4.34315 3.75 3.17157 4.92157C2 6.09315 2 7.97876 2 11.75V13.75C2 17.5212 2 19.4069 3.17157 20.5784C4.34315 21.75 6.22876 21.75 10 21.75Z"/><path d="M2.03516 8.75H21.965"/><path d="M7 3.78496V2.25"/><path d="M17 3.78496V2.25"/><path d="M10 17.25L12 15.25M12 15.25L14 13.25M12 15.25L14 17.25M12 15.25L10 13.25"/></g></svg> Otkaži termin</button></div>`;
   let conf = '';
   if (lvl === 'ok') conf = `<div class="cstate ok"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path stroke-linejoin="round" d="M8.5 12.5L10.5 14.5L15.5 9.5"/></g></svg><span><b>Nema konflikata.</b> Tog dana nemaš drugih zakazanih ispita.</span></div>`;
   if (major.length) conf += `<div class="cstate major"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M11.6363 21H12.3637C17.7864 21 20.4978 21 21.5937 19.428C22.6897 17.856 21.4771 15.7061 19.0519 11.4063L18.6883 10.7615C15.7699 5.58716 14.3107 3 12 3C9.68925 3 8.23007 5.58716 5.31171 10.7615L4.94805 11.4063C2.52291 15.7061 1.31034 17.856 2.40626 19.428C3.50217 21 6.21356 21 11.6363 21Z"/><path d="M12 8V13"/><path stroke-linejoin="round" d="M12 16H12.0001"/></g></svg><span><b>Veći konflikt: isto vreme.</b> U ${inst.vreme} već imaš zakazano:</span></div>${major.map(crow).join('')}`;
@@ -1891,11 +1894,11 @@ function openConfirm(sifra, inst) {
     <div class="ccard">
       <div class="cdate"><span>${DANI_KRATKO[parseIso(inst.datum).getDay()]}</span><b>${parseIso(inst.datum).getDate()}</b><span>${MES_KRATKO[parseIso(inst.datum).getMonth()]}</span></div>
       <div class="xi"><div class="xn">${esc(s.predmet)}</div>
-        <div class="xm"><span class="tag mono"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path stroke-linejoin="round" d="M12 8V12L14.5 14.5"/></g></svg> ${inst.vreme}</span><span class="tag">${s.sem}. sem.</span>${rokTag(inst.rokId)}<span class="tag">${countdown(inst.datum)}</span></div>
+        <div class="xm"><span class="tag mono"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path stroke-linejoin="round" d="M12 8V12L14.5 14.5"/></g></svg> ${TM(inst.vreme)}</span><span class="tag">${s.sem}. sem.</span>${rokTag(inst.rokId)}<span class="tag">${countdown(inst.datum)}</span></div>
         <div class="muted" style="font-size:13px;margin-top:6px">${cap(fmtDay(inst.datum))}</div>
       </div>
     </div>
-    ${s.plan && !isCur ? `<p class="muted" style="font-size:13.5px">Trenutno zakazan termin, ${fmtShort(s.plan.datum)} u ${s.plan.vreme}, biće zamenjen ovim.</p>` : ''}
+    ${s.plan && !isCur ? `<p class="muted" style="font-size:13.5px">Trenutno zakazan termin, ${fmtShort(s.plan.datum)}${atT(s.plan.vreme)}, biće zamenjen ovim.</p>` : ''}
     ${conf}
     ${(() => { const fw = friendsOnTerm(s, inst); return fw.length ? `<div class="cstate friends">${avatarStack(fw, 24, 4)}<span><b>${esc(fw.map(f => f.ime || fullName(f)).join(', '))}</b> ${fw.length === 1 ? 'polaže' : 'polažu'} ovaj ispit u istom terminu.</span></div>` : ''; })()}
     <div class="actions"><button class="btn" data-cfx="cancel">Odustani</button>${isCur ? '' : `<button class="btn ${lvl === 'major' ? 'danger-solid' : 'primary'}" data-cfx="ok">${lvl === 'major' ? 'Zakaži svejedno' : s.plan ? 'Prebaci termin' : 'Zakaži ispit'}</button>`}</div>`;
@@ -1921,7 +1924,7 @@ $('#cfx').addEventListener('click', e => {
 
 // ================= Pogledi =================
 function byDay(list, f) { const m = {}; for (const e of list) { const k = f ? f(e) : e.datum; (m[k] = m[k] || []).push(e); } return m; }
-const plannedList = () => MY.filter(s => s.plan).sort((a, b) => a.plan.datum.localeCompare(b.plan.datum) || a.plan.vreme.localeCompare(b.plan.vreme));
+const plannedList = () => MY.filter(s => s.plan).sort((a, b) => a.plan.datum.localeCompare(b.plan.datum) || (a.plan.vreme || '').localeCompare(b.plan.vreme || ''));
 function countdown(d) { const n = daysBetween(todayIso, d); return n === 0 ? 'danas' : n === 1 ? 'sutra' : n > 1 ? `za ${dana(n)}` : `pre ${dana(-n)}`; }
 function confPill(s) {
   if (!s.conf) return '';
@@ -1954,7 +1957,7 @@ function renderPlan() {
     <div class="stat2${nMajor ? ' bad' : ''}"><b>${nMajor + nMinor}</b>${nMajor ? `${num(nMajor, 'ispit', 'ispita', 'ispita')} u istom terminu` : nMinor ? 'istog dana' : 'konflikata'}</div>
   </div>`;
   if (next) {
-    h += `<div class="nextcard"><div><div class="nl">Sledeći ispit</div><div class="nn">${esc(next.predmet)}</div><div class="nd">${cap(fmtDay(next.plan.datum))} u ${next.plan.vreme} · ${esc(rokName(next.plan.rokId))}</div></div><div class="cd">${countdown(next.plan.datum).replace(/^za /, '')}<small>${daysBetween(todayIso, next.plan.datum) > 1 ? 'do ispita' : ''}</small></div></div>`;
+    h += `<div class="nextcard"><div><div class="nl">Sledeći ispit</div><div class="nn">${esc(next.predmet)}</div><div class="nd">${cap(fmtDay(next.plan.datum))}${atT(next.plan.vreme)} · ${esc(rokName(next.plan.rokId))}</div></div><div class="cd">${countdown(next.plan.datum).replace(/^za /, '')}<small>${daysBetween(todayIso, next.plan.datum) > 1 ? 'do ispita' : ''}</small></div></div>`;
   }
   if (!MY.length) {
     h += `<div class="empty"><strong>Lista ispita je prazna</strong>Označi ispite koji su ti ostali da bi mogao/la da ih planiraš.<br><button class="btn primary" data-open-settings="ispiti">Izaberi ispite</button></div>`;
@@ -1970,7 +1973,7 @@ function renderPlan() {
       h += `<div class="titem">
         <div class="dbadge ${s.conf || ''}${past ? ' past' : ''}"><span>${DANI_KRATKO[d.getDay()]}</span><b>${d.getDate()}</b><span>${MES_KRATKO[d.getMonth()]}</span></div>
         <div class="tinfo"><div class="tn">${esc(s.predmet)}${starBtn(s.sifra, 'inl')}</div>
-          <div class="tm"><span class="mono"><b style="color:var(--ink)">${s.plan.vreme}</b></span><span>${s.sem}. sem.</span>${rokTag(s.plan.rokId)}<span>${countdown(s.plan.datum)}</span>${(() => { const fw = friendsOnTerm(s, s.plan); return fw.length ? `<span class="fwith">${avatarStack(fw, 20, 3)} sa ${esc(fw.map(f => f.ime || fullName(f)).join(', '))}</span>` : ''; })()}</div>
+          <div class="tm"><span class="mono"><b style="color:var(--ink)">${TM(s.plan.vreme)}</b></span><span>${s.sem}. sem.</span>${rokTag(s.plan.rokId)}<span>${countdown(s.plan.datum)}</span>${(() => { const fw = friendsOnTerm(s, s.plan); return fw.length ? `<span class="fwith">${avatarStack(fw, 20, 3)} sa ${esc(fw.map(f => f.ime || fullName(f)).join(', '))}</span>` : ''; })()}</div>
           ${s.conf ? `<div class="note ${s.conf}" style="font-size:12.5px;margin-top:4px;font-weight:600">${s.conf === 'major' ? 'Konflikt' : 'Upozorenje'}: ${esc(conflictText(s.confWith).replace(/^I/, 'i'))}</div>` : ''}
         </div>
         <div class="tact"><button class="btn sm" data-pick="${esc(s.sifra)}">Promeni</button><button class="iconbtn" style="width:36px;height:36px" data-unplan="${esc(s.sifra)}" aria-label="Ukloni termin" title="Ukloni termin"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M10 21.75H14C17.7712 21.75 19.6569 21.75 20.8284 20.5784C22 19.4069 22 17.5212 22 13.75V11.75C22 7.97876 22 6.09315 20.8284 4.92157C19.6569 3.75 17.7712 3.75 14 3.75H10C6.22876 3.75 4.34315 3.75 3.17157 4.92157C2 6.09315 2 7.97876 2 11.75V13.75C2 17.5212 2 19.4069 3.17157 20.5784C4.34315 21.75 6.22876 21.75 10 21.75Z"/><path d="M2.03516 8.75H21.965"/><path d="M7 3.78496V2.25"/><path d="M17 3.78496V2.25"/><path d="M10 17.25L12 15.25M12 15.25L14 13.25M12 15.25L14 17.25M12 15.25L10 13.25"/></g></svg></button></div>
@@ -2005,8 +2008,8 @@ function renderMonth() {
   for (let i = 0; i < 42; i++) {
     const d = new Date(start); d.setDate(start.getDate() + i);
     if (i === 35 && d.getMonth() !== S.m) break;
-    const k = iso(d), list = days[k] || [], pl = (plannedBy[k] || []).slice().sort((a, b) => a.plan.vreme.localeCompare(b.plan.vreme) || cmpSubj(a, b)), out = d.getMonth() !== S.m;
-    const MAXC = 4, chips = pl.slice(0, pl.length > MAXC ? MAXC - 1 : MAXC).map(s => `<div class="pchip ${s.conf || ''}" title="${esc(s.predmet)} · ${s.plan.vreme}${s.conf ? ' · ' + esc(conflictText(s.confWith)) : ''}"><b>${s.plan.vreme}</b><span>${esc(s.predmet)}</span></div>`).join('') + (pl.length > MAXC ? `<div class="opts more">+${pl.length - MAXC + 1} zakazano</div>` : '');
+    const k = iso(d), list = days[k] || [], pl = (plannedBy[k] || []).slice().sort((a, b) => (a.plan.vreme || '').localeCompare(b.plan.vreme || '') || cmpSubj(a, b)), out = d.getMonth() !== S.m;
+    const MAXC = 4, chips = pl.slice(0, pl.length > MAXC ? MAXC - 1 : MAXC).map(s => `<div class="pchip ${s.conf || ''}" title="${esc(s.predmet)}${s.plan.vreme ? ' · ' + s.plan.vreme : ''}${s.conf ? ' · ' + esc(conflictText(s.confWith)) : ''}">${s.plan.vreme ? `<b>${s.plan.vreme}</b>` : ''}<span>${esc(s.predmet)}</span></div>`).join('') + (pl.length > MAXC ? `<div class="opts more">+${pl.length - MAXC + 1} zakazano</div>` : '');
     const base = ['mcell', out && 'out', k === todayIso && 'today', k === S.selDay && 'sel', d.getDay() % 6 === 0 && 'weekend'];
     let inner = `<div class="dn"><span>${d.getDate()}</span>`, cls, clickable = false, attr = `data-day="${k}"`;
     if (pick) {
@@ -2014,7 +2017,7 @@ function renderMonth() {
       if (opts.length) {
         const cs = conflictsFor(opts[0], pick.sifra), lvl = cs.length ? cs[0].lvl : '';
         cls = [...base, 'has', 'opt', lvl && lvl + '-c'];
-        inner += `</div><div class="ot">${uniq(opts.map(o => o.vreme)).join(', ')}${pick.plan && pick.plan.datum === k ? ' · trenutno' : ''}</div>` + (lvl ? `<div class="cw ${lvl}">${lvl === 'major' ? 'Isto vreme' : 'Isti dan'}: ${esc(cs[0].s.predmet)}</div>` : '') + chips;
+        inner += `</div><div class="ot">${uniq(opts.map(o => o.vreme).filter(Boolean)).join(', ') || 'termin'}${pick.plan && pick.plan.datum === k ? ' · trenutno' : ''}</div>` + (lvl ? `<div class="cw ${lvl}">${lvl === 'major' ? 'Isto vreme' : 'Isti dan'}: ${esc(cs[0].s.predmet)}</div>` : '') + chips;
         clickable = true; attr = `data-pickday="${k}"`;
       } else {
         cls = [...base, 'dim', pl.length && 'mine-has'];
@@ -2030,7 +2033,7 @@ function renderMonth() {
       inner += `${list.length ? `<span class="total">${list.length}</span>` : ''}</div>${chips}`;
       if (list.length && !pl.length) {
         const slots = {}; for (const e of list) slots[e.vreme] = (slots[e.vreme] || 0) + 1;
-        for (const [t, n] of Object.entries(slots).sort()) inner += `<div class="slot"><b>${t}</b>${n}</div>`;
+        for (const [t, n] of Object.entries(slots).sort()) inner += `<div class="slot"><b>${t || 'ispiti'}</b>${n}</div>`;
       }
       clickable = list.length || pl.length;
     }
@@ -2093,7 +2096,7 @@ function renderList() {
     if (e.datum !== last) { last = e.datum; h += `<tr class="dayrow"><td colspan="7">${cap(fmtDay(e.datum))}</td></tr>`; }
     const s = MYMAP.get(e.sifra);
     const st = s ? (s.plan && s.plan.rokId === e.rokId ? `<span class="pill ${s.conf || 'planned'}">Zakazano</span>` : s.plan ? `<button class="linkbtn" data-sched="${esc(e.id)}">Prebaci ovde</button>` : `<button class="linkbtn" data-sched="${esc(e.id)}">Zakaži</button>`) : '';
-    h += `<tr><td class="mono nowrap">${e.vreme}</td><td>${esc(e.predmet)}</td><td class="nowrap">${st}</td><td class="mono nowrap">${esc(e.sifra)}</td><td class="mono">${e.sem}</td><td>${esc(e.modul)}</td><td class="nowrap">${rokTag(e.rokId)}</td></tr>`;
+    h += `<tr><td class="mono nowrap">${e.vreme || '—'}</td><td>${esc(e.predmet)}</td><td class="nowrap">${st}</td><td class="mono nowrap">${esc(e.sifra)}</td><td class="mono">${e.sem}</td><td>${esc(e.modul)}</td><td class="nowrap">${rokTag(e.rokId)}</td></tr>`;
   }
   h += '</tbody></table></div>';
   if (FILTERED.length > list.length) h += `<div class="more"><button class="btn" id="moreBtn">Prikaži još (${FILTERED.length - list.length} preostalo)</button></div>`;
@@ -2113,10 +2116,10 @@ function schedRow(s, inst, opts = {}) {
   const btn = isCur ? `<span class="pill ${s.conf || 'planned'}">Zakazano</span>`
     : `<button class="btn ${lvl === 'major' ? '' : 'primary'} sm" data-sched="${esc(inst.id)}">${s.plan ? 'Prebaci ovde' : 'Zakaži'}</button>`;
   return `<div class="xrow ${isCur ? 'mine' : ''} ${(isCur ? s.conf : lvl) || ''}"><div class="xi">
-    <div class="xn">${opts.dateTitle ? `${cap(fmtShort(inst.datum))} · ${inst.vreme}` : esc(s.predmet)}</div>
-    <div class="xm">${opts.dateTitle ? '' : `<span class="tag mono">${inst.vreme}</span>`}<span class="tag">${s.sem}. sem.</span>${rokTag(inst.rokId)}${opts.dateTitle ? `<span class="tag">${countdown(inst.datum)}</span>` : ''}</div>
+    <div class="xn">${opts.dateTitle ? `${cap(fmtShort(inst.datum))}${inst.vreme ? ' · ' + inst.vreme : ''}` : esc(s.predmet)}</div>
+    <div class="xm">${opts.dateTitle ? '' : (inst.vreme ? `<span class="tag mono">${inst.vreme}</span>` : '')}<span class="tag">${s.sem}. sem.</span>${rokTag(inst.rokId)}${opts.dateTitle ? `<span class="tag">${countdown(inst.datum)}</span>` : ''}</div>
     ${(() => { const fw = S.showFriends ? friendsOnTerm(s, inst) : []; return fw.length ? `<div class="fnote">${avatarStack(fw, 18, 3)}<span>${esc(fw.map(f => f.ime || fullName(f)).join(', '))} ${fw.length === 1 ? 'polaže' : 'polažu'} tada</span></div>` : ''; })()}
-    ${!isCur && s.plan && !opts.dateTitle ? `<div class="note muted">Sada zakazano: ${fmtShort(s.plan.datum)} u ${s.plan.vreme}</div>` : ''}
+    ${!isCur && s.plan && !opts.dateTitle ? `<div class="note muted">Sada zakazano: ${fmtShort(s.plan.datum)}${atT(s.plan.vreme)}</div>` : ''}
     ${(isCur ? s.confWith.length : cs.length) ? `<div class="note ${isCur ? s.conf : lvl}">${esc(conflictText(isCur ? s.confWith : cs))}</div>` : ''}
   </div>${btn}</div>`;
 }
@@ -2154,19 +2157,19 @@ function renderDay() {
     return;
   }
   const k = S.selDay;
-  const pl = MY.filter(s => s.plan && s.plan.datum === k).sort((a, b) => a.plan.vreme.localeCompare(b.plan.vreme) || cmpSubj(a, b));
+  const pl = MY.filter(s => s.plan && s.plan.datum === k).sort((a, b) => (a.plan.vreme || '').localeCompare(b.plan.vreme || '') || cmpSubj(a, b));
   const list = FILTERED.filter(e => e.datum === k && !(MYMAP.get(e.sifra) && MYMAP.get(e.sifra).plan && MYMAP.get(e.sifra).plan.rokId === e.rokId));
   let h = `<div class="dh">${DCLOSE}<h2>${cap(fmtDay(k))}</h2><div class="dsub">${pl.length ? `${pl.length} zakazano · ` : ''}${ispita(list.length)} ${S.scope === 'moji' && prof() ? 'sa tvoje liste' : 'u rasporedu'}</div></div>`;
   if (pl.length) {
     h += `<div class="dsec"><h4>Moj plan</h4>`;
-    for (const s of pl) h += `<div class="xrow mine ${s.conf || ''}"><div class="xi"><div class="xn">${esc(s.predmet)}</div><div class="xm"><span class="tag mono">${s.plan.vreme}</span><span class="tag">${s.sem}. sem.</span>${rokTag(s.plan.rokId)}</div>${s.conf ? `<div class="note ${s.conf}">${esc(conflictText(s.confWith))}</div>` : ''}</div><button class="btn sm" data-pick="${esc(s.sifra)}">Promeni</button></div>`;
+    for (const s of pl) h += `<div class="xrow mine ${s.conf || ''}"><div class="xi"><div class="xn">${esc(s.predmet)}</div><div class="xm">${s.plan.vreme ? `<span class="tag mono">${s.plan.vreme}</span>` : ''}<span class="tag">${s.sem}. sem.</span>${rokTag(s.plan.rokId)}</div>${s.conf ? `<div class="note ${s.conf}">${esc(conflictText(s.confWith))}</div>` : ''}</div><button class="btn sm" data-pick="${esc(s.sifra)}">Promeni</button></div>`;
     h += '</div>';
   }
   if (list.length) {
     const slots = byDay(list, e => e.vreme);
     for (const t of Object.keys(slots).sort()) {
       const seen = new Set();
-      h += `<div class="tslot"><b>${t}</b>${ispita(slots[t].length)}</div><div class="dsec" style="padding-top:0">`;
+      h += `<div class="tslot"><b>${t || 'Vreme naknadno'}</b>${ispita(slots[t].length)}</div><div class="dsec" style="padding-top:0">`;
       for (const e of slots[t].sort(cmpExam)) {
         if (seen.has(e.sifra)) continue; seen.add(e.sifra);
         const s = MYMAP.get(e.sifra);
@@ -2183,7 +2186,7 @@ function renderDay() {
       const m = myInstFor(x);
       const together = m && m.s && m.s.plan && m.s.plan.datum === x.datum && m.s.plan.vreme === x.vreme;
       const act = together ? `<span class="pill ok">Zajedno</span>` : m && m.inst ? `<button class="btn primary sm" data-fjoin2="${esc(m.inst.id)}" data-fsifra="${esc(m.s.sifra)}">Pridruži se</button>` : '';
-      h += `<div class="xrow">${avatarHtml(x.f, 34)}<div class="xi"><div class="xn">${esc(x.n)}</div><div class="xm"><span class="tag mono">${x.vreme}</span><span class="tag">${esc(fullName(x.f))}</span></div></div>${act}</div>`;
+      h += `<div class="xrow">${avatarHtml(x.f, 34)}<div class="xi"><div class="xn">${esc(x.n)}</div><div class="xm">${x.vreme ? `<span class="tag mono">${x.vreme}</span>` : ''}<span class="tag">${esc(fullName(x.f))}</span></div></div>${act}</div>`;
     }
     h += '</div>';
   }
@@ -2861,7 +2864,7 @@ const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
 function sanitizePerson(uid, v) {
   const plan = {}, remaining = {};
   if (v && typeof v.plan === 'object' && v.plan) for (const [k, e] of Object.entries(v.plan).slice(0, 200)) {
-    if (e && /^\d{4}-\d{2}-\d{2}$/.test(e.datum) && /^\d{2}:\d{2}$/.test(e.vreme)) plan[str(k, 20)] = { n: str(e.n, 120) || k, s: +e.s || 0, rokId: str(e.rokId, 80), datum: e.datum, vreme: e.vreme };
+    if (e && /^\d{4}-\d{2}-\d{2}$/.test(e.datum) && /^(\d{2}:\d{2})?$/.test(e.vreme || "")) plan[str(k, 20)] = { n: str(e.n, 120) || k, s: +e.s || 0, rokId: str(e.rokId, 80), datum: e.datum, vreme: e.vreme || "" };
   }
   if (v && typeof v.remaining === 'object' && v.remaining) for (const [k, n] of Object.entries(v.remaining).slice(0, 300)) remaining[str(k, 20)] = str(n, 120) || k;
   return {
@@ -3028,10 +3031,10 @@ function renderFriendDetail(b) {
     let act = '', note = '';
     if (m && m.s) {
       if (m.s.plan && m.s.plan.datum === x.datum && m.s.plan.vreme === x.vreme) act = `<span class="pill ok"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M8.78355 22C7.09836 21.2479 5.70641 20.0759 4.7915 18.5069"/><path d="M14.8252 2.18595C16.5021 1.70882 18.2333 2.16305 19.4417 3.39724"/><path stroke-linejoin="round" d="M8.18595 11.7548L6.50218 8.86743C6.03722 8.0701 4.9217 7.84584 4.0106 8.36655C3.0995 8.88725 2.73784 9.95573 3.2028 10.7531L6.99128 17.2497C8.85112 20.4391 13.3132 21.3361 16.9576 19.2533C20.602 17.1705 22.0487 12.8965 20.1888 9.7072L17.6632 5.37608C17.1982 4.57875 16.0827 4.35449 15.1716 4.8752C14.2605 5.3959 13.8988 6.46438 14.3638 7.26172M6.50218 8.86743L4.39747 5.25817C3.93251 4.46083 4.29417 3.39235 5.20527 2.87164C6.11637 2.35094 7.23189 2.57519 7.69685 3.37253L8.53873 4.81624M11.0644 9.14736L8.53873 4.81624C8.07377 4.0189 8.43544 2.95042 9.34654 2.42971C10.2576 1.90901 11.3732 2.13326 11.8381 2.9306L14.3638 7.26172M14.3638 7.26172L16.0475 10.1491C14.2253 11.1905 13.502 13.3275 14.4319 14.9222"/></g></svg> Zajedno</span>`;
-      else if (m.inst) { act = `<button class="btn primary sm" data-fjoin="${esc(m.inst.id)}" data-fsifra="${esc(m.s.sifra)}">Pridruži se</button>`; note = m.s.plan ? `Ti: ${fmtShort(m.s.plan.datum)} u ${m.s.plan.vreme}` : 'Ti: bez termina'; }
+      else if (m.inst) { act = `<button class="btn primary sm" data-fjoin="${esc(m.inst.id)}" data-fsifra="${esc(m.s.sifra)}">Pridruži se</button>`; note = m.s.plan ? `Ti: ${fmtShort(m.s.plan.datum)}${atT(m.s.plan.vreme)}` : 'Ti: bez termina'; }
       else note = 'Ovaj termin nije u tvojim rokovima';
     }
-    return `<div class="xrow ${m && m.s ? 'mine' : ''}"><div class="dbadge sm"><span>${DANI_KRATKO[d.getDay()]}</span><b>${d.getDate()}</b><span>${MES_KRATKO[d.getMonth()]}</span></div><div class="xi"><div class="xn">${esc(x.n)}</div><div class="xm"><span class="tag mono">${x.vreme}</span>${x.rokId ? rokTag(x.rokId) : ''}<span class="tag">${countdown(x.datum)}</span></div>${note ? `<div class="note muted">${esc(note)}</div>` : ''}</div>${act}</div>`;
+    return `<div class="xrow ${m && m.s ? 'mine' : ''}"><div class="dbadge sm"><span>${DANI_KRATKO[d.getDay()]}</span><b>${d.getDate()}</b><span>${MES_KRATKO[d.getMonth()]}</span></div><div class="xi"><div class="xn">${esc(x.n)}</div><div class="xm">${x.vreme ? `<span class="tag mono">${x.vreme}</span>` : ''}${x.rokId ? rokTag(x.rokId) : ''}<span class="tag">${countdown(x.datum)}</span></div>${note ? `<div class="note muted">${esc(note)}</div>` : ''}</div>${act}</div>`;
   };
   h += `<div class="dsec"><h4>Zajednički ispiti${common.length ? ` · ${common.length}` : ''}</h4>${common.length ? common.map(xrow).join('') : '<div class="muted" style="padding:4px 8px">Nemate zajedničkih zakazanih ispita.</div>'}</div>`;
   if (commonUnplanned.length) h += `<div class="dsec"><h4>I ${esc(o.ime || 'prijatelj')} još bira termin</h4>${commonUnplanned.map(([k, n]) => `<div class="xrow"><div class="xi"><div class="xn">${esc(n)}</div><div class="note muted">Oboje imate ovaj ispit. Dogovorite termin.</div></div></div>`).join('')}</div>`;

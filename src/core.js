@@ -36,12 +36,12 @@ function monthFromWord(w) {
 const pad = n => String(n).padStart(2, '0');
 
 // "OAS 2026 1 SVI 4OEZ1O01 Matematika 1 subota, 5. decembar 2026. 9:00:00"
-const RE_WORD = /^(\S+)\s+(\d{4})\s+(\d{1,2})\s+(\S+)\s+(\S+)\s+(.+?)\s+(?:\S+,\s*)?(\d{1,2})\.\s*([^\s\d.]+)\s+(\d{4})\.?\s+(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*h?$/;
+const RE_WORD = /^(\S+)\s+(\d{4})\s+(\d{1,2})\s+(\S+)\s+(\S+)\s+(.+?)\s+(?:\S+,\s*)?(\d{1,2})\.\s*([^\s\d.]+)\s+(\d{4})\.?(?:\s+(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*h?)?$/;
 // "... 05.12.2026. 9:00"
-const RE_NUM = /^(\S+)\s+(\d{4})\s+(\d{1,2})\s+(\S+)\s+(\S+)\s+(.+?)\s+(?:\S+,\s*)?(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?\s+(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*h?$/;
+const RE_NUM = /^(\S+)\s+(\d{4})\s+(\d{1,2})\s+(\S+)\s+(\S+)\s+(.+?)\s+(?:\S+,\s*)?(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?(?:\s+(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*h?)?$/;
 
 // Jedan red teksta -> red ispita (kompaktni niz) ili null
-// Red: [nivo, akreditacija, semestar, modul, sifra, predmet, 'YYYY-MM-DD', 'HH:MM']
+// Red: [nivo, akreditacija, semestar, modul, sifra, predmet, 'YYYY-MM-DD', 'HH:MM' ili '' kad raspored nema vreme]
 function parseLine(raw) {
   const line = toLatin(raw).replace(/\s+/g, ' ').trim();
   if (!line) return null;
@@ -52,7 +52,7 @@ function parseLine(raw) {
   const day = +m[7];
   if (day < 1 || day > 31) return null;
   return [m[1], +m[2], +m[3], m[4], m[5], m[6].trim(),
-    `${m[9]}-${pad(mon)}-${pad(day)}`, `${pad(+m[10])}:${m[11]}`];
+    `${m[9]}-${pad(mon)}-${pad(day)}`, m[10] ? `${pad(+m[10])}:${m[11]}` : ''];
 }
 function isHeader(raw) { return /nivo|predmet|šifra|sifra/i.test(toLatin(raw)) && !/\d{4}\./.test(raw); }
 
